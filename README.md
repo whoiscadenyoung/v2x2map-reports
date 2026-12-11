@@ -13,7 +13,8 @@ Turns a **V2X2MAP diagnostic package** (`.zip`) into a single interactive HTML r
 a drive through Gaithersburg / North Potomac, Montgomery County, MD on 2026-12-10 with an
 ESP32-C5 receiver on C-V2X channel 183 (5915 MHz). 359 messages from 3 signalized intersections
 (Tschiffely Square Rd / Darnestown Rd, McDonald Chapel Dr / Quince Orchard Rd,
-Longdraft Rd / Sandberry Ct). Download it and open it in a browser. GPS positions within 1 km of
+Longdraft Rd / Sandberry Ct). **[Open the live sample report](https://whoiscadenyoung.github.io/v2x2map-reports/samples/montgomery-county-md-2026-12-10.html)**.
+GPS positions within 1 km of
 where recordings started or stopped were removed (`--privacy-zone 1000`).
 
 ## 1. Get the diagnostic package
