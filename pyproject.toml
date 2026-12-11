@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Turn V2X2MAP diagnostic packages into an interactive HTML report (map, SPaT/MAP intersections, IQ captures)."
 readme = "README.md"
 requires-python = ">=3.9"
+license = {text = "MIT"}
 dependencies = ["pycrate>=0.7,<0.9"]
 
 [project.scripts]

@@ -75,3 +75,7 @@ Without `pycrate` installed the report still builds, just without the decoded in
 - **Privacy:** reports and packages contain your GPS track, including where recordings
   start and stop. `.gitignore` keeps them out of the repo; use `--privacy-zone` before
   sharing a report.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
