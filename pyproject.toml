@@ -1,0 +1,17 @@
+[project]
+name = "v2x2map-reports"
+version = "0.1.0"
+description = "Turn V2X2MAP diagnostic packages into an interactive HTML report (map, SPaT/MAP intersections, IQ captures)."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["pycrate>=0.7,<0.9"]
+
+[project.scripts]
+v2x2map-report = "visualize_v2x:cli"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["visualize_v2x"]

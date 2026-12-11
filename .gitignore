@@ -1,0 +1,19 @@
+# Python / tooling
+.venv/
+__pycache__/
+*.egg-info/
+build/
+dist/
+
+# Recordings and generated reports: they contain GPS tracks, keep them out of the repo
+*.zip
+*.pcap
+*.itsq
+*.csv
+*.log
+*_report.html
+v2x_report.html
+V2X2MAP-Diagnose-*/
+
+# ...except the published, privacy-trimmed sample reports
+!samples/*.html

@@ -1,0 +1,23 @@
+version = 1
+revision = 5
+requires-python = ">=3.9"
+
+[[package]]
+name = "pycrate"
+version = "0.8.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/5a/c0/5645340d67be6dce6270418986699f14e24d563865077975b0c2262ebc1a/pycrate-0.8.1.tar.gz", hash = "sha256:a408c942d219c646a5a81073b8036f48a81c4540dd1f25fda2f8bbde0607db98", size = 12499789, upload-time = "2026-05-11T21:23:07.951Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a3/20/b5f0f29092bad8deec594462306e556f30eb0b785ca4c5f7b35d999b0773/pycrate-0.8.1-py2.py3-none-any.whl", hash = "sha256:65c4dd48d93248a0a4aa2fc78bab10ea64087c6382827035fae9f8bba343db53", size = 13374436, upload-time = "2026-05-11T21:23:04.822Z" },
+]
+
+[[package]]
+name = "v2x2map-reports"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "pycrate" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "pycrate", specifier = ">=0.7,<0.9" }]
