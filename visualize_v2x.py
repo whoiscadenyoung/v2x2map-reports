@@ -5,6 +5,7 @@ Usage (see README.md for setup):
   python visualize_v2x.py V2X2MAP-Diagnose-*.zip   # extracts to <name>/, writes <name>_report.html
   python visualize_v2x.py some_folder              # writes some_folder/v2x_report.html
   python visualize_v2x.py a.zip b.zip              # one report per zip
+  python visualize_v2x.py --combine a.zip b.zip extra_folder -o trip.html   # one report for all
 Options: -o/--out report path (single input), --force to re-extract a zip,
          --privacy-zone METERS to hide positions near where GPS logs start/stop.
 
@@ -43,7 +44,7 @@ ITSQ  sequence of records, each = 44-byte header + IQ payload (little-endian):
 
 GPS CSV  t (unix s), lat, lon, alt (m), hAcc (m), speed_mps, course_deg, lag_s
 """
-import cmath, csv, glob, json, math, os, re, struct, sys, time
+import calendar, cmath, csv, glob, json, math, os, re, struct, sys, time
 from bisect import bisect_left
 from collections import Counter
 
@@ -90,21 +91,30 @@ def read_pcap(path):
     return out
 
 
-def classify(pkt):
-    src = pkt[1:4].hex()
+def frame_start(pkt):
+    """Offset of the J2735 MessageFrame inside a packet and whether it is signed.
+
+    The frame follows IEEE 1609.2 unsecuredData, either wrapped in signedData or
+    sent bare (some RSUs don't sign). Returns (-1, signed) if no frame is found."""
     i = pkt.find(b"\x03\x81\x00\x40\x03\x80")  # 1609.2 signedData -> unsecuredData
-    j = i + 6 if i >= 0 else -1
     signed = i >= 0
+    j = i + 6 if signed else -1
     if j < 0:
-        k = pkt.find(b"\x03\x80")
+        k = pkt.find(b"\x03\x80")                  # 1609.2 unsecuredData
         j = k + 2 if k >= 0 else -1
+    if j <= 0 or j + 3 >= len(pkt):
+        return -1, signed
+    ln = pkt[j]
+    return j + 1 + (ln & 0x7F if ln & 0x80 else 0), signed  # skip the 1609.2 (COER) length
+
+
+def classify(pkt):
+    j, signed = frame_start(pkt)
     msg = "unknown"
-    if j > 0 and j + 3 < len(pkt):
-        ln = pkt[j]
-        j += 1 + (ln & 0x7F if ln & 0x80 else 0)
+    if j >= 0 and j + 2 <= len(pkt):
         mid = struct.unpack(">H", pkt[j:j + 2])[0]
         msg = J2735.get(mid, f"id{mid}")
-    return src, msg, signed
+    return pkt[1:4].hex(), msg, signed
 
 
 # ---------- ITSQ ----------
@@ -164,12 +174,9 @@ MANEUVERS = ["straight", "left", "right", "U-turn", "left on red", "right on red
 
 def j2735_frame(pkt):
     """Return (messageId, value bytes) of the J2735 MessageFrame inside a packet."""
-    i = pkt.find(b"\x03\x81\x00\x40\x03\x80")
-    if i < 0:
+    j, _ = frame_start(pkt)
+    if j < 0 or j + 3 > len(pkt):
         return None, None
-    j = i + 6
-    ln = pkt[j]
-    j += 1 + (ln & 0x7F if ln & 0x80 else 0)          # 1609.2 (COER) length
     mid = struct.unpack(">H", pkt[j:j + 2])[0]
     j += 2
     L = pkt[j]
@@ -290,14 +297,53 @@ EVENTS = [("Auto-Log gestartet", "pcap recording started"),
           ("🏷 Kreuzung", "Intersection identified")]
 
 
+ANCHOR = re.compile(r"gestartet: [a-z]+_(\d{9,11})\.\w+")  # "... started: gps_<unix>.csv"
+
+
+def diag_offsets(lines):
+    """UTC offset (s) of each diag.log line.
+
+    The log is written in the phone's local time, which changes when a trip crosses
+    a time zone. Every "... gestartet: <kind>_<unix>.<ext>" line pairs a local time
+    with the true start time, so it fixes the offset there. Between two such lines
+    with different offsets the switch goes where the clock steps back (moving west)
+    or, failing that, at the longest pause in the log."""
+    anchors = []
+    for i, (naive, msg) in enumerate(lines):
+        a = ANCHOR.search(msg)
+        if a:
+            anchors.append((i, round((naive - int(a.group(1))) / 900) * 900))
+    if not anchors:  # no recordings named: assume this computer's time zone
+        return [naive - time.mktime(time.gmtime(naive)) for naive, _ in lines]
+    offs = [anchors[0][1]] * len(lines)
+    for (ia, oa), (ib, ob) in zip(anchors, anchors[1:] + [(len(lines), anchors[-1][1])]):
+        split = ia + 1
+        if ob != oa and ib > ia + 1:
+            steps = [(lines[k][0] - lines[k - 1][0], k) for k in range(ia + 1, ib + 1)]
+            back = [k for d, k in steps if d < -60]
+            split = back[0] if ob < oa and back else max(steps)[1]
+        for k in range(ia, ib):
+            offs[k] = oa if k < split else ob
+    return offs
+
+
 def read_diag(path, year, since):
-    names, stats, events = {}, [], []
+    """Names, receiver stats and events from diag.log, from `since` (unix s) on.
+    `year` is the year of the newest line; earlier months roll back a year."""
+    names, stats, events, lines = {}, [], [], []
+    last_month = None
     for line in open(path, encoding="utf-8", errors="replace"):
         m = re.match(r"(\d\d)\.(\d\d)\. (\d\d):(\d\d):(\d\d\.\d+)\s+(.*)", line)
-        if not m:
-            continue
-        d, mo, h, mi, s, msg = m.groups()
-        t = time.mktime((year, int(mo), int(d), int(h), int(mi), 0, 0, 0, -1)) + float(s)
+        if m:
+            d, mo, h, mi, s, msg = m.groups()
+            lines.append(((int(d), int(mo), int(h), int(mi), float(s)), msg))
+            last_month = int(mo)
+    stamped = []
+    for (d, mo, h, mi, s), msg in lines:
+        y = year - (mo > last_month)
+        stamped.append((calendar.timegm((y, mo, d, h, mi, 0, 0, 0, 0)) + s, msg))
+    for (naive, msg), off in zip(stamped, diag_offsets(stamped)):
+        t = naive - off
         n = re.match(r"🏷 Kreuzung (\d+):(\d+): (.*)", msg)
         if n:
             names[f"{n.group(1)}:{n.group(2)}"] = n.group(3).strip()
@@ -315,12 +361,18 @@ def read_diag(path, year, since):
     return names, stats, events
 
 
-def find_files(folder, pattern):
-    """Find files recursively (incl. an extracted diagnose zip), one per file name."""
+def find_files(folders, pattern):
+    """Find files recursively in each folder (incl. extracted diagnose zips), one per
+    file name, so a recording shared in several packages counts once. A recording
+    still running when a package was made grows in later ones, so the largest copy
+    wins."""
     found = {}
-    for p in sorted(glob.glob(os.path.join(folder, "**", pattern), recursive=True)):
-        if f"{os.sep}.venv{os.sep}" not in p:
-            found.setdefault(os.path.basename(p), p)
+    for folder in folders:
+        for p in sorted(glob.glob(os.path.join(folder, "**", pattern), recursive=True)):
+            if f"{os.sep}.venv{os.sep}" not in p:
+                b = os.path.basename(p)
+                if b not in found or os.path.getsize(p) > os.path.getsize(found[b]):
+                    found[b] = p
     return sorted(found.values())
 
 
@@ -352,10 +404,11 @@ def apply_privacy(tracks, pkts, iq, radius):
 
 
 # ---------- main ----------
-def main(folder, out=None, privacy_m=0):
-    gps = load_gps(find_files(folder, "gps_*.csv"))
+def main(folders, out, privacy_m=0):
+    """Build one report from every recording in `folders`."""
+    gps = load_gps(find_files(folders, "gps_*.csv"))
     seen, pkts, raw = set(), [], []
-    for p in find_files(folder, "*.pcap"):  # auto_*.pcap and v2x_*.pcap may be duplicates
+    for p in find_files(folders, "*.pcap"):  # auto_*.pcap and v2x_*.pcap may be duplicates
         for t, pkt in read_pcap(p):
             if (t, pkt) in seen:
                 continue
@@ -369,7 +422,7 @@ def main(folder, out=None, privacy_m=0):
     maps, spat = decode_j2735(sorted(raw))
 
     iq = []
-    for f in find_files(folder, "*.itsq"):
+    for f in find_files(folders, "*.itsq"):
         t0 = int(os.path.basename(f).split("_")[-1].split(".")[0])
         for r in read_itsq(f):
             r["t"] += t0
@@ -382,10 +435,14 @@ def main(folder, out=None, privacy_m=0):
             r.pop("mag")
 
     times = [p["t"] for p in pkts] + [r["t"] for r in iq] + ([gps[-1][0]] if gps else [])
+    tmin = min(times + ([gps[0][0]] if gps else [])) if times else time.time()
     tmax = max(times) if times else time.time()
     names, stats, events = {}, [], []
-    for f in find_files(folder, "diag.log")[:1]:
-        names, stats, events = read_diag(f, time.localtime(tmax).tm_year, tmax - 86400)
+    # diag.log keeps the app's whole history, so the longest copy has every line
+    logs = [p for f in folders for p in glob.glob(os.path.join(f, "**", "diag.log"), recursive=True)]
+    if logs:
+        names, stats, events = read_diag(max(logs, key=os.path.getsize),
+                                         time.gmtime(tmax).tm_year, tmin)
 
     print(f"GPS fixes: {len(gps)}" + (f"  span {gps[0][0]:.0f}-{gps[-1][0]:.0f}" if gps else ""))
     print(f"Packets: {len(pkts)}  types {dict(Counter(p['msg'] for p in pkts))}")
@@ -409,7 +466,6 @@ def main(folder, out=None, privacy_m=0):
     data = json.dumps(dict(tracks=tracks, pkts=pkts, iq=iq, maps=maps, spat=spat,
                            names=names, stats=stats, events=events))
     html = TEMPLATE.replace("__DATA__", data)
-    out = out or os.path.join(folder, "v2x_report.html")
     open(out, "w", encoding="utf-8").write(html)
     print("Wrote", out)
 
@@ -451,7 +507,7 @@ h3{font-size:15px}.ctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;m
 <div id="logsec"><h2>Receiver statistics (app diagnostic log)</h2>
 <div class="note">From the "📊 CV2X" lines in diag.log: decoded transport blocks per second and the receiver's SNR estimate (min/median/max).</div>
 <div id="stats" class="plot"></div>
-<h2>Recording events (last 24 h of diag.log)</h2><table id="events"></table></div>
+<h2>Recording events (diag.log, while recordings ran)</h2><table id="events"></table></div>
 <script>
 const D=__DATA__;
 const COL={SPaT:'#e4572e',MAP:'#29335c',BSM:'#17bebb',TIM:'#f3a712',SRM:'#8e44ad',SSM:'#2ecc71',unknown:'#999'};
@@ -594,7 +650,10 @@ def cli():
     ap = argparse.ArgumentParser(description="Build an HTML report from V2X2MAP recordings.")
     ap.add_argument("inputs", nargs="*",
                     help="diagnose .zip file(s) or recording folder(s)")
-    ap.add_argument("-o", "--out", help="output HTML path (only with a single input)")
+    ap.add_argument("-o", "--out", help="output HTML path (single input, or with --combine)")
+    ap.add_argument("--combine", action="store_true",
+                    help="build one report from all inputs (e.g. several days' packages "
+                         "plus recordings shared from the phone)")
     ap.add_argument("--force", action="store_true", help="re-extract zips that were extracted before")
     ap.add_argument("--privacy-zone", type=float, default=0, metavar="METERS",
                     help="hide GPS positions within METERS of where each GPS log starts/stops "
@@ -603,21 +662,25 @@ def cli():
     if not a.inputs:
         ap.print_help()
         sys.exit(1)
-    inputs = a.inputs
-    if a.out and len(inputs) > 1:
-        ap.error("--out works with a single input only")
-    for inp in inputs:
-        inp = os.path.abspath(inp)
-        print(f"== {inp}")
+    if a.out and len(a.inputs) > 1 and not a.combine:
+        ap.error("--out works with a single input only (or add --combine)")
+    jobs = []  # (folder, default report path)
+    for inp in map(os.path.abspath, a.inputs):
         if os.path.isfile(inp) and inp.lower().endswith(".zip"):
             stem = os.path.splitext(inp)[0]
-            folder = extract_zip(inp, stem, a.force)  # <name>.zip -> <name>/
-            out = a.out or stem + "_report.html"      # <name>_report.html next to the zip
+            jobs.append((extract_zip(inp, stem, a.force), stem + "_report.html"))  # <name>/
         elif os.path.isdir(inp):
-            folder, out = inp, a.out
+            jobs.append((inp, os.path.join(inp, "v2x_report.html")))
         else:
             ap.error(f"{inp}: not a .zip file or folder")
-        main(folder, out, a.privacy_zone)
+    if a.combine:
+        out = a.out or os.path.join(os.path.dirname(jobs[0][1]), "v2x_combined_report.html")
+        print("== " + ", ".join(f for f, _ in jobs))
+        main([f for f, _ in jobs], out, a.privacy_zone)
+        return
+    for folder, out in jobs:
+        print(f"== {folder}")
+        main([folder], a.out or out, a.privacy_zone)
 
 
 if __name__ == "__main__":
