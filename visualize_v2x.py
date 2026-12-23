@@ -363,12 +363,16 @@ def read_diag(path, year, since):
 
 def find_files(folders, pattern):
     """Find files recursively in each folder (incl. extracted diagnose zips), one per
-    file name, so a recording shared in several packages counts once."""
+    file name, so a recording shared in several packages counts once. A recording
+    still running when a package was made grows in later ones, so the largest copy
+    wins."""
     found = {}
     for folder in folders:
         for p in sorted(glob.glob(os.path.join(folder, "**", pattern), recursive=True)):
             if f"{os.sep}.venv{os.sep}" not in p:
-                found.setdefault(os.path.basename(p), p)
+                b = os.path.basename(p)
+                if b not in found or os.path.getsize(p) > os.path.getsize(found[b]):
+                    found[b] = p
     return sorted(found.values())
 
 
