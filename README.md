@@ -57,6 +57,7 @@ Options:
 | | |
 |---|---|
 | `a.zip b.zip` | one report per zip |
+| `--combine a.zip b.zip folder` | one report from all inputs, e.g. several days' packages plus recordings shared from the phone (`-o` names it, default `v2x_combined_report.html`) |
 | `some_folder` | build a report from a folder of recordings instead of a zip |
 | `-o report.html` | choose the output path (single input) |
 | `--force` | re-extract a zip that was extracted before |
@@ -72,6 +73,11 @@ Without `pycrate` installed the report still builds, just without the decoded in
 - SPaT/MAP are decoded with the ISO TS 19091 schema bundled in `pycrate`, which matches
   SAE J2735's structure. US-specific regional extensions are not decoded.
 - Every GPS fix in the package is kept, so long trips show the whole route.
+- SPaT/MAP are decoded whether or not the RSU signs them (IEEE 1609.2 signedData or bare unsecuredData).
+- `diag.log` is written in the phone's local time, which changes when a trip crosses a time zone. Each
+  "recording started" line names the recording's Unix start time, so the report uses those lines to put
+  every log line on the right clock. The app keeps its whole log history, so with several packages the
+  longest `diag.log` is used.
 - **Privacy:** reports and packages contain your GPS track, including where recordings
   start and stop. `.gitignore` keeps them out of the repo; use `--privacy-zone` before
   sharing a report.
