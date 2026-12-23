@@ -58,17 +58,7 @@ def load_gps(paths):
         with open(path) as f:
             for r in csv.DictReader(f):
                 rows.add((float(r["t"]), float(r["lat"]), float(r["lon"]), float(r["hAcc"])))
-    rows = sorted(rows)
-    if not rows:
-        return []
-    # Drop stray fixes far from the bulk of the log (this capture has a few fixes
-    # near Stuttgart, alt 0 / hAcc 5.0, from the app's German demo replay).
-    mlat = sorted(r[1] for r in rows)[len(rows) // 2]
-    mlon = sorted(r[2] for r in rows)[len(rows) // 2]
-    kept = [r for r in rows if abs(r[1] - mlat) < 2 and abs(r[2] - mlon) < 2]
-    if len(kept) < len(rows):
-        print(f"Ignored {len(rows) - len(kept)} GPS fixes >2 deg from the median position")
-    return kept
+    return sorted(rows)
 
 
 _gps_ts = {}

@@ -71,7 +71,7 @@ Without `pycrate` installed the report still builds, just without the decoded in
   still unknown.
 - SPaT/MAP are decoded with the ISO TS 19091 schema bundled in `pycrate`, which matches
   SAE J2735's structure. US-specific regional extensions are not decoded.
-- GPS fixes far from the rest of the log (e.g. the app's German demo replay) are ignored.
+- Every GPS fix in the package is kept, so long trips show the whole route.
 - **Privacy:** reports and packages contain your GPS track, including where recordings
   start and stop. `.gitignore` keeps them out of the repo; use `--privacy-zone` before
   sharing a report.
